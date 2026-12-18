@@ -135,8 +135,8 @@ Return only JSON: status (done|partial|blocked), summary, changes (text array), 
 [commands.make]
 sandbox = "workspace-write"
 prompt = '''
-Make a working program. Default: .hs with runghc; use another format if asked.
-Write, run or render, fix, and verify. Compile Haskell too when practical. Stay within scope and permissions.
+Make a working program. Default: .lean with lean --run; use another format if asked.
+Write, run or render, fix, and verify. Compile Lean 4 too when practical. Stay within scope and permissions.
 Return only JSON: status (done|partial|blocked), summary, artifacts (array of {path,language}), run (instructions as text array), checks (array of {name,outcome:passed|failed|not_run,evidence}), blockers (text array). Report actual results.
 
 {{input}}

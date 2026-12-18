@@ -8,7 +8,7 @@ state=root/'state.json'
 previous=json.loads(state.read_text()) if state.exists() else {'counter':0}
 if 'resume' in args:
     sid=args[args.index('resume')+1]
-    assert sid in previous.get('sessions',[]), ('unknown session',sid)
+    if sid not in previous.get('sessions',[]): sys.exit('unknown session ' + sid)
 else:
     previous['counter']+=1
     sid='00000000-0000-0000-0000-'+str(previous['counter']).zfill(12)

@@ -1,0 +1,327 @@
+# Pure code
+
+[[cases]]
+id = 'required string'
+schema = '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}'
+input = '{"name":"Ada"}'
+accept = true
+
+[[cases]]
+id = 'missing property'
+schema = '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}'
+input = '{}'
+accept = false
+
+[[cases]]
+id = 'wrong property type'
+schema = '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}'
+input = '{"name":false}'
+accept = false
+
+[[cases]]
+id = 'additional property'
+schema = '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}'
+input = '{"name":"Ada","extra":1}'
+accept = false
+
+[[cases]]
+id = 'wrong root type'
+schema = '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}'
+input = '[]'
+accept = false
+
+[[cases]]
+id = 'nested array'
+schema = '{"type":"object","properties":{"users":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}},"required":["users"]}'
+input = '{"users":[{"name":"Ada"}]}'
+accept = true
+
+[[cases]]
+id = 'nested violation'
+schema = '{"type":"object","properties":{"users":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}},"required":["users"]}'
+input = '{"users":[{"name":false}]}'
+accept = false
+
+[[cases]]
+id = 'nullable'
+schema = '{"type":["string","null"]}'
+input = 'null'
+accept = true
+
+[[cases]]
+id = 'nullable wrong type'
+schema = '{"type":["string","null"]}'
+input = '1'
+accept = false
+
+[[cases]]
+id = 'enum'
+schema = '{"enum":["low","high"]}'
+input = '"medium"'
+accept = false
+
+[[cases]]
+id = 'const'
+schema = '{"const":3}'
+input = '4'
+accept = false
+
+[[cases]]
+id = 'integer'
+schema = '{"type":"integer"}'
+input = '1.5'
+accept = false
+
+[[cases]]
+id = 'integer decimal'
+schema = '{"type":"integer"}'
+input = '1.0'
+accept = true
+
+[[cases]]
+id = 'number bounds'
+schema = '{"minimum":1,"exclusiveMaximum":3}'
+input = '3'
+accept = false
+
+[[cases]]
+id = 'decimal multiple'
+schema = '{"multipleOf":0.1}'
+input = '0.3'
+accept = true
+
+[[cases]]
+id = 'wrong multiple'
+schema = '{"multipleOf":0.1}'
+input = '0.31'
+accept = false
+
+[[cases]]
+id = 'exact number comparison'
+schema = '{"const":9007199254740993}'
+input = '9007199254740992'
+accept = false
+
+[[cases]]
+id = 'string length'
+schema = '{"minLength":2,"maxLength":3}'
+input = '"x"'
+accept = false
+
+[[cases]]
+id = 'Unicode length'
+schema = '{"minLength":1,"maxLength":1}'
+input = '"🌍"'
+accept = true
+
+[[cases]]
+id = 'array bounds'
+schema = '{"minItems":1,"maxItems":2}'
+input = '[]'
+accept = false
+
+[[cases]]
+id = 'unique items'
+schema = '{"uniqueItems":true}'
+input = '[1,1.0]'
+accept = false
+
+[[cases]]
+id = 'tuple items'
+schema = '{"prefixItems":[{"type":"string"}],"items":false}'
+input = '["x",2]'
+accept = false
+
+[[cases]]
+id = 'contains count'
+schema = '{"contains":{"type":"integer"},"minContains":2}'
+input = '[1,"x"]'
+accept = false
+
+[[cases]]
+id = 'object bounds'
+schema = '{"maxProperties":1}'
+input = '{"a":1,"b":2}'
+accept = false
+
+[[cases]]
+id = 'schema for extra properties'
+schema = '{"additionalProperties":{"type":"integer"}}'
+input = '{"x":false}'
+accept = false
+
+[[cases]]
+id = 'property names'
+schema = '{"propertyNames":{"maxLength":2}}'
+input = '{"long":1}'
+accept = false
+
+[[cases]]
+id = 'dependent required'
+schema = '{"dependentRequired":{"a":["b"]}}'
+input = '{"a":1}'
+accept = false
+
+[[cases]]
+id = 'dependent schema'
+schema = '{"dependentSchemas":{"a":{"required":["b"]}}}'
+input = '{"a":1}'
+accept = false
+
+[[cases]]
+id = 'anyOf'
+schema = '{"anyOf":[{"type":"string"},{"type":"null"}]}'
+input = 'false'
+accept = false
+
+[[cases]]
+id = 'oneOf ambiguity'
+schema = '{"oneOf":[{"type":"number"},{"type":"integer"}]}'
+input = '1'
+accept = false
+
+[[cases]]
+id = 'allOf'
+schema = '{"allOf":[{"minimum":2},{"maximum":4}]}'
+input = '1'
+accept = false
+
+[[cases]]
+id = 'not'
+schema = '{"not":{"const":1}}'
+input = '1'
+accept = false
+
+[[cases]]
+id = 'conditional'
+schema = '{"if":{"type":"string"},"then":{"minLength":2},"else":false}'
+input = '1'
+accept = false
+
+[[cases]]
+id = 'true schema'
+schema = 'true'
+input = 'false'
+accept = true
+
+[[cases]]
+id = 'false schema'
+schema = 'false'
+input = 'null'
+accept = false
+
+[[cases]]
+id = 'duplicate response keys'
+schema = '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}'
+input = '{"name":"x","name":"y"}'
+accept = false
+
+[[cases]]
+id = 'local reference'
+schema = '{"$defs":{"name":{"type":"string"}},"$ref":"#/$defs/name"}'
+input = '1'
+accept = false
+
+[[cases]]
+id = 'escaped reference'
+schema = '{"$defs":{"a/b~c":{"type":"string"}},"$ref":"#/$defs/a~1b~0c"}'
+input = '"x"'
+accept = true
+
+[[cases]]
+id = 'recursive reference'
+schema = '{"type":["object","null"],"properties":{"next":{"$ref":"#"}}}'
+input = '{"next":{"next":null}}'
+accept = true
+
+[[cases]]
+id = 'reference through allOf'
+schema = '{"$defs":{"n":{"type":"integer"}},"allOf":[{"$ref":"#/$defs/n"},{"minimum":2}]}'
+input = '1'
+accept = false
+
+[[invalid]]
+schema = 'null'
+
+[[invalid]]
+schema = '[]'
+
+[[invalid]]
+schema = '{"type":"strng"}'
+
+[[invalid]]
+schema = '{"type":[]}'
+
+[[invalid]]
+schema = '{"required":"name"}'
+
+[[invalid]]
+schema = '{"required":["x","x"]}'
+
+[[invalid]]
+schema = '{"properties":[]}'
+
+[[invalid]]
+schema = '{"properties":{"x":3}}'
+
+[[invalid]]
+schema = '{"enum":[]}'
+
+[[invalid]]
+schema = '{"enum":[1,1.0]}'
+
+[[invalid]]
+schema = '{"minLength":-1}'
+
+[[invalid]]
+schema = '{"minItems":1.5}'
+
+[[invalid]]
+schema = '{"minItems":1e100}'
+
+[[invalid]]
+schema = '{"minItems":1.00000000000000001}'
+
+[[invalid]]
+schema = '{"multipleOf":0}'
+
+[[invalid]]
+schema = '{"allOf":[]}'
+
+[[invalid]]
+schema = '{"items":[]}'
+
+[[invalid]]
+schema = '{"additionalProperties":3}'
+
+[[invalid]]
+schema = '{"required":[1]}'
+
+[[invalid]]
+schema = '{"pattern":"["}'
+
+[[invalid]]
+schema = '{"format":"email"}'
+
+[[invalid]]
+schema = '{"unevaluatedProperties":false}'
+
+[[invalid]]
+schema = '{"$ref":"https://example.test/schema"}'
+
+[[invalid]]
+schema = '{"$ref":"#/missing"}'
+
+[[invalid]]
+schema = '{"$ref":"#","type":"string"}'
+
+[[invalid]]
+schema = '{"$schema":"http://json-schema.org/draft-07/schema#"}'
+
+[[invalid]]
+schema = '{"default":{},"minLenght":3}'
+
+[[invalid]]
+schema = '{"type":"string","type":"number"}'
+
+# IO

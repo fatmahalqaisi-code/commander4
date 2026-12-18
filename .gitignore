@@ -1,15 +1,7 @@
-# Generated results stay local; examples/ and support/ remain tracked
 /results/
 *.origin
-# Haskell build products
-.build/
-dist-newstyle/
-*.o
-*.hi
-*.dyn_o
-*.dyn_hi
-.ghc.environment.*
-# Notebook state and Python environments
+/.build/
+/.lake/
 .ipynb_checkpoints/
 .venv/
 venv/

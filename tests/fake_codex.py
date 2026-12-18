@@ -4,6 +4,7 @@ from pathlib import Path
 args=sys.argv[1:]
 root=Path(os.environ['SIMPLE_TEST_DIR']); root.mkdir(exist_ok=True)
 mode=os.environ.get('SIMPLE_MODE','normal')
+if mode=='concurrent-edit': Path(os.environ['EDIT_PATH']).write_text('another writer')
 if mode=='large-transport':
     print('progress ' * 40000, flush=True)
     print('diagnostic ' * 40000, file=sys.stderr, flush=True)
@@ -16,7 +17,7 @@ state=root/'state.json'
 previous=json.loads(state.read_text()) if state.exists() else {'counter':0}
 if 'resume' in args:
     sid=args[args.index('resume')+1]
-    assert sid in previous.get('sessions',[]), ('unknown session',sid)
+    if sid not in previous.get('sessions',[]): sys.exit('unknown session ' + sid)
 else:
     previous['counter']+=1
     sid='00000000-0000-0000-0000-'+str(previous['counter']).zfill(12)
@@ -35,8 +36,8 @@ elif mode=='json': value={'name':'Reading Tracker','active':True}
 elif mode=='selection': value={'excerpts':[{'start':{'row':2,'word':1},'end':{'row':2,'word':2},'text':'Finish  books'}]}
 elif mode=='bad-selection': value={'excerpts':[{'start':{'row':2,'word':1},'end':{'row':2,'word':2},'text':'invented words'}]}
 elif mode=='bad-coordinates': value={'excerpts':[{'start':{'row':99,'word':1},'end':{'row':99,'word':2},'text':'Finish books'}]}
-elif mode=='act': value={'status':'done','summary':'Listed files.','changes':[],'checks':[{'name':'listing','outcome':'passed','evidence':'Commander4.hs'}],'blockers':[]}
-elif mode=='make': value={'status':'partial','summary':'Prepared a program.','artifacts':[{'path':'Hello.hs','language':'haskell'}],'run':['runghc Hello.hs'],'checks':[{'name':'run','outcome':'not_run','evidence':''}],'blockers':['Test runtime unavailable.']}
+elif mode=='act': value={'status':'done','summary':'Listed files.','changes':[],'checks':[{'name':'listing','outcome':'passed','evidence':'Commander4.lean'}],'blockers':[]}
+elif mode=='make': value={'status':'partial','summary':'Prepared a program.','artifacts':[{'path':'Hello.lean','language':'lean4'}],'run':['lean --run Hello.lean'],'checks':[{'name':'run','outcome':'not_run','evidence':''}],'blockers':['Test runtime unavailable.']}
 elif mode=='bad-report': value={'status':'imagined','summary':'Done','changes':[],'checks':[],'blockers':[]}
 elif mode=='trim': value='Keep complete sentences.' if 'resume' in args else 'This complete sentence is much too long and needs a careful rewrite.'
 else: value='A complete reply.'
