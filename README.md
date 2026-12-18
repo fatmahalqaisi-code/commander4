@@ -127,7 +127,11 @@ python3 scripts/install_kernel.py
 python3 -m jupyterlab Commander4.ipynb
 ```
 
+The installer adds the kernel and Lean 4 syntax highlighting for JupyterLab 4 to your user account. If you already have the kernel, run `python3 scripts/install_highlighting.py` and reload JupyterLab. On Windows, use `python` in place of `python3`.
+
 Select **Commander4 (Lean 4)** and run in order. The kernel runs Lean in this checkout. It keeps declarations, typed outputs and session handles between cells. Restart to clear state before redefining structures. Edit [notebook.toml](notebook.toml) and rerun the relevant cell to change an input. Rebuild with `lake build Commander4Notebook` and restart the kernel after library changes. Reinstall the kernel if the checkout moves.
+
+The website research cell gives Codex a read-only MCP tool for the public HTTPS URL in `notebook.toml`. Only that call receives the tool. It reads HTML or plain text without login cookies or JavaScript, follows up to three redirects, rejects downloads over 2 MB and returns up to 40,000 characters. Pages that render only through JavaScript may have little usable text. Check the source and status before continuing. If retrieval fails, the previous successful research stays in memory.
 
 ## Layout
 

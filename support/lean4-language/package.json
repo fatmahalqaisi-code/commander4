@@ -1,0 +1,12 @@
+{
+  "name": "commander4-lean-language",
+  "version": "1.0.0",
+  "description": "Lean 4 syntax highlighting for JupyterLab 4 notebooks and editors",
+  "jupyterlab": {
+    "extension": true,
+    "_build": {
+      "load": "static/remoteEntry.js",
+      "extension": "./extension"
+    }
+  }
+}

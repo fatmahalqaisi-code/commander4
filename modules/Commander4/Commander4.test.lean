@@ -268,6 +268,26 @@ def sessionCases (suite : Suite) (cfg : Config) (root : String) : IO Unit := do
     let brief ← run mockCfg (inSession typed (jeffAs Brief <+> format "markdown")) "extract"
     check suite "typed record" (brief.value == expected)
 
+/-<edge>keep the website tool scoped to the configured public page-/
+def websiteCases (suite : Suite) : IO Unit := do
+  let python := if System.Platform.isWindows then "python" else "python3"
+  let requests := String.intercalate "\n" [
+    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fetch_website","arguments":{"url":"file:///other"}}}"#,
+    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fetch_website","arguments":{}}}"#]
+  for url in ["file:///local", "http://127.0.0.1/", "https://127.0.0.1/", "https://[::1]/"] do
+    let result ← IO.Process.output {cmd := python, args := #["-I", "support/website.py", url]} (some (requests ++ "\n"))
+    unless result.exitCode == 0 do throw (IO.userError result.stderr)
+    let [listing, overrideReply, reply] ← IO.ofExcept
+      (((result.stdout.trimAscii.toString).splitOn "\n").mapM Json.parse)
+      | throw (IO.userError "Expected three website tool replies")
+    let tools ← IO.ofExcept ((listing.getObjVal? "result") >>= (·.getObjVal? "tools") >>= Json.getArr?)
+    check suite "one fetch tool" (tools.size == 1 && (tools[0]!.getObjValAs? String "name").toOption == some "fetch_website")
+    let error ← IO.ofExcept (overrideReply.getObjVal? "error")
+    check suite "reject URL override" ((error.getObjValAs? Int "code").toOption == some (-32602))
+    let response ← IO.ofExcept (reply.getObjVal? "result")
+    check suite ("reject " ++ url) ((response.getObjValAs? Bool "isError").toOption == some true)
+
 /-<falls>reject invalid and concurrent edits without overwriting user data-/
 def fileCases (suite : Suite) (cfg : Config) (root : String) : IO Unit := do
   let path := root ++ "/protected.txt"
@@ -299,6 +319,7 @@ def main : IO UInt32 := do
   try
     schemaCases suite
     scores suite
+    websiteCases suite
     let cfg ← loadConfig "config.toml"
     IO.FS.withTempDir fun dir => do
       settingsCases suite dir.toString
