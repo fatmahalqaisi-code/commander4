@@ -1,6 +1,7 @@
 /results/
 *.origin
 /.build/
+/support/browser/node_modules/
 /.lake/
 .ipynb_checkpoints/
 .venv/

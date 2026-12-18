@@ -1,5 +1,5 @@
 import «Commander4.contract»
-import Commander4
+import Commander4Notebook
 import TestEnv
 
 open Commander4 TestEnv Lean
@@ -268,25 +268,41 @@ def sessionCases (suite : Suite) (cfg : Config) (root : String) : IO Unit := do
     let brief ← run mockCfg (inSession typed (jeffAs Brief <+> format "markdown")) "extract"
     check suite "typed record" (brief.value == expected)
 
-/-<edge>keep the website tool scoped to the configured public page-/
-def websiteCases (suite : Suite) : IO Unit := do
-  let python := if System.Platform.isWindows then "python" else "python3"
-  let requests := String.intercalate "\n" [
-    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
-    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fetch_website","arguments":{"url":"file:///other"}}}"#,
-    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fetch_website","arguments":{}}}"#]
-  for url in ["file:///local", "http://127.0.0.1/", "https://127.0.0.1/", "https://[::1]/"] do
-    let result ← IO.Process.output {cmd := python, args := #["-I", "support/website.py", url]} (some (requests ++ "\n"))
-    unless result.exitCode == 0 do throw (IO.userError result.stderr)
-    let [listing, overrideReply, reply] ← IO.ofExcept
-      (((result.stdout.trimAscii.toString).splitOn "\n").mapM Json.parse)
-      | throw (IO.userError "Expected three website tool replies")
-    let tools ← IO.ofExcept ((listing.getObjVal? "result") >>= (·.getObjVal? "tools") >>= Json.getArr?)
-    check suite "one fetch tool" (tools.size == 1 && (tools[0]!.getObjValAs? String "name").toOption == some "fetch_website")
-    let error ← IO.ofExcept (overrideReply.getObjVal? "error")
-    check suite "reject URL override" ((error.getObjValAs? Int "code").toOption == some (-32602))
-    let response ← IO.ofExcept (reply.getObjVal? "result")
-    check suite ("reject " ++ url) ((response.getObjValAs? Bool "isError").toOption == some true)
+/-<edge>keep the browser on one origin while Codex can still search the web-/
+def websiteCases (suite : Suite) (cfg : Config) : IO Unit := do
+  let site := "https://example.org"
+  for suffix in ["", "/", "/about?q=1", "?x=2", "#pricing"] do
+    check suite "page origin" ((Notebook.websiteOrigin (site ++ suffix)).toOption == some site)
+  for url in ["file:///local", "http://example.org", "https://127.0.0.1/", "https://[::1]/",
+      "https://user@example.org", "https://example.org;other.org", "https://*.example.org"] do
+    check suite ("reject " ++ url) (!(Notebook.websiteOrigin url).isOk)
+  let settings ← Notebook.researchConfig cfg site
+  let args := (settings.resolve ["call"]).extraArgs
+  check suite "native web search" (args.contains "web_search=\"live\"")
+  let installed ← System.FilePath.pathExists "support/browser/node_modules/@playwright/mcp/cli.js"
+  let browser := args.find? (·.startsWith "mcp_servers.research_browser=")
+  check suite "optional browser" (installed == browser.isSome)
+  if let some server := browser then
+    check suite "isolated browser" (server.contains "--isolated" && server.contains ("\"--allowed-origins\",\"" ++ site ++ "\""))
+    check suite "only read the page" (server.contains "enabled_tools=[\"browser_navigate\",\"browser_snapshot\"]")
+
+/-<user>combine ordinary Lean commands with ASCII notebook actions-/
+def notebookCases (suite : Suite) : IO Unit := do
+  let cells := ["open Commander4 Notebook", "def exampleCount := 5",
+    "let count <- pure exampleCount\nIO.println count", "let x := 2\nIO.println (x + 1)",
+    "IO.println \"<-\"", "#eval 2 + 2", "IO.println missingName", "IO.println exampleCount"]
+  let input := String.intercalate "\n" (cells.map fun code => (toJson code).compress)
+  let result ← IO.Process.output {cmd := "lake", args := #["env","lean","--run","support/Kernel.lean"]} (some (input ++ "\n"))
+  unless result.exitCode == 0 do throw (IO.userError result.stderr)
+  let lines := result.stdout.trimAscii.toString.splitOn "\n"
+  let expected := [some "", some "", some "5", some "3", some "<-", some "4", none, some "5"]
+  check suite "one reply per cell" (lines.length == expected.length)
+  for line in lines, wanted in expected do
+    let reply ← IO.ofExcept (Json.parse line)
+    let ok ← IO.ofExcept (reply.getObjValAs? Bool "ok")
+    let output ← IO.ofExcept (reply.getObjValAs? String "output")
+    let actual := if ok then some output.trimAscii.toString else none
+    check suite "notebook result" (actual == wanted)
 
 /-<falls>reject invalid and concurrent edits without overwriting user data-/
 def fileCases (suite : Suite) (cfg : Config) (root : String) : IO Unit := do
@@ -319,8 +335,9 @@ def main : IO UInt32 := do
   try
     schemaCases suite
     scores suite
-    websiteCases suite
+    notebookCases suite
     let cfg ← loadConfig "config.toml"
+    websiteCases suite cfg
     IO.FS.withTempDir fun dir => do
       settingsCases suite dir.toString
       commandCases suite cfg dir.toString

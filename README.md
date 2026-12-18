@@ -131,7 +131,28 @@ The installer adds the kernel and Lean 4 syntax highlighting for JupyterLab 4 to
 
 Select **Commander4 (Lean 4)** and run in order. The kernel runs Lean in this checkout. It keeps declarations, typed outputs and session handles between cells. Restart to clear state before redefining structures. Edit [notebook.toml](notebook.toml) and rerun the relevant cell to change an input. Rebuild with `lake build Commander4Notebook` and restart the kernel after library changes. Reinstall the kernel if the checkout moves.
 
-The website research cell gives Codex a read-only MCP tool for the public HTTPS URL in `notebook.toml`. Only that call receives the tool. It reads HTML or plain text without login cookies or JavaScript, follows up to three redirects, rejects downloads over 2 MB and returns up to 40,000 characters. Pages that render only through JavaScript may have little usable text. Check the source and status before continuing. If retrieval fails, the previous successful research stays in memory.
+### Writing a cell
+
+Type `<-` as two characters. In a `let` binding, it runs an action and gives the result a name. Use `:=` to name a value. For example, this cell reads the saved rubric and displays the website scores and total.
+
+```lean
+let criteria <- rub.get
+assessment.review (judge criteria)
+```
+
+The kernel wraps action cells in `#eval do`. Names introduced with `let` are local to the cell. Use `.save` and `.get` to share results. Standard Lean commands such as `def`, `structure`, `#check` and `#eval` still work. After upgrading, restart the kernel and run setup again.
+
+### Website research
+
+Codex uses live web search. To let Codex also open rendered pages, install Chrome and Node.js 20 or newer and run this once from the checkout.
+
+```sh
+npm ci --prefix support/browser --ignore-scripts
+```
+
+For research, rubric and scoring calls, Codex can then use Playwright MCP with an isolated Chrome profile. Only navigation and page snapshots are available through this browser. Navigation is preapproved for those calls and Playwright filters requests to the configured HTTPS origin. Use a trusted public domain in `notebook.toml`. These settings leave global Codex preferences unchanged.
+
+Without this optional package Codex can still use its built-in web tools. Search may miss a site that opens in a browser. Check the sources before scoring. Rerunning research clears the previous website results and starts a fresh conversation.
 
 ## Layout
 
