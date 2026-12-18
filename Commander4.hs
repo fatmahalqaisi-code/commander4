@@ -561,11 +561,18 @@ settingsOptions m = defaults
 
 
 optionArgs :: Options -> [String]
-optionArgs opts = opt "--model" (model opts) ++ opt "--sandbox" (sandbox opts) ++
+optionArgs opts = opt "--model" (model opts) ++ maybe [] permissionArgs (sandbox opts) ++
   opt "--cd" (directory opts) ++
-  opt "-c" ((\v -> "model_reasoning_effort=" ++ show v) <$> reasoningEffort opts) ++
+  opt "--effort" (reasoningEffort opts) ++
   extraArgs opts ++ opt "--output-schema" (outputSchema opts)
-  where opt flag = maybe [] (\v -> [flag, v])
+  where
+    opt flag = maybe [] (\v -> [flag, v])
+    -- claude -p has no sandbox: sandbox names map to permission modes.
+    permissionArgs s = case s of
+      "read-only" -> ["--permission-mode", "default"]
+      "workspace-write" -> ["--permission-mode", "acceptEdits", "--allowedTools", "Bash"]
+      "danger-full-access" -> ["--permission-mode", "bypassPermissions"]
+      mode -> ["--permission-mode", mode]
 
 -- Substitution is one-pass: {{...}} inside supplied text is never expanded.
 renderTemplate :: [(String, String)] -> String -> Either String String
@@ -1040,13 +1047,15 @@ resultSession result = case origin result of
 normalizeArgs :: Bool -> [String] -> Either String [String]
 normalizeArgs bypass args = concat . selectArgs bypass <$> argumentChunks args
 argumentAliases :: [(String,String)]
-argumentAliases = [("-m","--model"),("-s","--sandbox"),("-C","--cd"),("-p","--profile"),("-c","--config"),("--yolo","--dangerously-bypass-approvals-and-sandbox")]
+argumentAliases = [("--yolo","--dangerously-skip-permissions"),("--allowed-tools","--allowedTools"),("--disallowed-tools","--disallowedTools")]
 valuedArgs, managedArgs, bypassConflicts, repeatedArgs, singletonArgs :: [String]
-valuedArgs = ["--model","--sandbox","--cd","--profile","--config","--color","--output-schema","--local-provider","--image","-i","--add-dir","--enable","--disable","--env","--remote","--remote-auth-token-env","--thread-source","--cyber-access-program"]
-managedArgs = ["--json","--experimental-json","--output-last-message","-o","--help","-h","--version","-V","--color"]
-bypassConflicts = ["--sandbox","--full-auto","--approve-for-me","--not-so-yolo"]
-repeatedArgs = ["--image","-i","--add-dir","--enable","--disable"]
-singletonArgs = valuedArgs ++ ["--skip-git-repo-check","--ephemeral","--oss","--cloud","--strict-config","--trust","--ignore-user-config","--ignore-rules","--worktree","--dangerously-bypass-approvals-and-sandbox","--dangerously-bypass-hook-trust"]
+-- --cd and --output-schema are Commander4's own: they become the process
+-- working directory and an inline --json-schema at execution.
+valuedArgs = ["--model","--permission-mode","--cd","--effort","--output-schema","--add-dir"]
+managedArgs = ["-p","--print","--output-format","--input-format","--json-schema","-r","--resume","-c","--continue","--session-id","--help","-h","--version","-v"]
+bypassConflicts = ["--permission-mode"]
+repeatedArgs = ["--add-dir"]
+singletonArgs = valuedArgs ++ ["--no-session-persistence","--dangerously-skip-permissions"]
 type ArgumentChunk = (String,String,[String])
 argumentChunks :: [String] -> Either String [ArgumentChunk]
 argumentChunks [] = Right []
@@ -1143,20 +1152,25 @@ splitSchemas (arg:rest)
       let (paths, args) = splitSchemas rest in (path:paths, args)
   | otherwise = let (paths, args) = splitSchemas rest in (paths, arg:args)
 
--- Parse JSONL once. Session metadata comes only from top-level events.
-processEvents :: BL.ByteString -> Either String (Maybe String, String)
-processEvents bytes = foldM processEvent (Nothing, "") (T.lines (TE.decodeUtf8With (\_ _ -> Just '\xfffd') (BL.toStrict bytes)))
-processEvent :: (Maybe String, String) -> T.Text -> Either String (Maybe String, String)
-processEvent (previous, errors) line = case parseJSON (T.unpack line) of
-  Right event ->
-    let kind = field "type" event
-        reported = case (kind, field "thread_id" event) of
-          (Right (JString "thread.started"), Right (JString sid)) | not (null sid), all (\c -> isAlphaNum c || c == '-') sid -> Just sid
+-- claude -p --output-format json prints one result object: session_id,
+-- is_error, result and, with --json-schema, structured_output.
+data ClaudeResult = ClaudeResult { replySession :: Maybe String, replyFailed :: Bool, replyResult :: String, replyStructured :: Maybe Json }
+processEvents :: BL.ByteString -> Either String (Maybe String, String, Maybe ClaudeResult)
+processEvents bytes = foldM processEvent (Nothing, "", Nothing) (T.lines (TE.decodeUtf8With (\_ _ -> Just '\xfffd') (BL.toStrict bytes)))
+processEvent :: (Maybe String, String, Maybe ClaudeResult) -> T.Text -> Either String (Maybe String, String, Maybe ClaudeResult)
+processEvent (previous, errors, reply) line = case parseJSON (T.unpack line) of
+  Right event | field "type" event == Right (JString "result") ->
+    let reported = case field "session_id" event of
+          Right (JString sid) | not (null sid), all (\c -> isAlphaNum c || c == '-') sid -> Just sid
           _ -> Nothing
+        failed = field "is_error" event == Right (JBool True)
+        resultText = case field "result" event of Right (JString s) -> s; _ -> ""
+        structured = case field "structured_output" event of Right JNull -> Nothing; Right j -> Just j; _ -> Nothing
         conflict = case (previous,reported) of (Just a,Just b) -> a /= b; _ -> False
-        saved = if kind `elem` map (Right . JString) ["error","turn.failed"] then take diagnosticLimit (errors ++ T.unpack line ++ "\n") else errors
-    in if conflict then Left "Codex reported conflicting session IDs" else Right (case reported of Just _ -> reported; _ -> previous, saved)
-  Left _ -> Right (previous,errors)
+        saved = if failed then take diagnosticLimit (errors ++ T.unpack line ++ "\n") else errors
+    in if conflict then Left "Codex reported conflicting session IDs"
+       else Right (case reported of Just _ -> reported; _ -> previous, saved, Just (ClaudeResult reported failed resultText structured))
+  _ -> Right (previous, errors, reply)
 
 mergeSchemas :: Maybe String -> Maybe String -> Either String (Maybe String)
 mergeSchemas (Just left) (Just right) | left /= right = Left "Combined commands specify different output schemas"
@@ -1261,8 +1275,8 @@ modelRun cfg command input = do
             actual <- maybe (throwIO (InvalidResult "Codex returned no session ID")) pure (resultSession r)
             let cwd = case origin r of o:_ -> fromMaybe "." (workingDirectory o); _ -> "."
             writeIORef state (Just (cwd,actual,origin r))
-      when (any (`elem` ["--ephemeral","--ephemeral=true"]) (extraArgs selected)) $
-        throwIO (ConfigurationError "A reusable session cannot use --ephemeral")
+      when (any (`elem` ["--no-session-persistence"]) (extraArgs selected)) $
+        throwIO (ConfigurationError "A reusable session cannot use --no-session-persistence")
       perform selected sid ps observe
     _ -> throwIO (ConfigurationError "Conflicting sessions")
 
@@ -1277,7 +1291,7 @@ shorten cfg observe opts limit retries previous
   | actual <= limit = pure previous
   | retries >= trimRetryLimit = throwIO (TrimLimitExceeded limit (retries+1) previous)
   | otherwise = do
-      when (any (`elem` ["--ephemeral","--ephemeral=true"]) (extraArgs opts)) $
+      when (any (`elem` ["--no-session-persistence"]) (extraArgs opts)) $
         throwIO (TrimRetryUnavailable "Cannot resume an ephemeral session" previous)
       sid <- maybe (throwIO (TrimRetryUnavailable "Codex did not return a session ID" previous)) pure (resultSession previous)
       message <- either (throwIO . ConfigurationError) pure $ template cfg "trim" "retry_prompt" >>= renderTemplate
@@ -1353,12 +1367,12 @@ withTemp name action = do
 
 
 executeInSession :: Maybe String -> Options -> String -> IO (String, [String], FilePath, Maybe String)
-executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" $ \finalPath -> do
+executeInSession requestedSession opts prompt = do
   -- Resolve explicit relative executable/schema paths before changing cwd.
-  bin <- let p = fromMaybe "codex" (executable opts)
+  bin <- let p = fromMaybe "claude" (executable opts)
          in if any isPathSeparator p then makeAbsolute p else pure p
   schemaPath <- traverse makeAbsolute (outputSchema opts)
-  let bypass = fromMaybe (any (`elem` ["--yolo", "--dangerously-bypass-approvals-and-sandbox"])
+  let bypass = fromMaybe (any (`elem` ["--yolo", "--dangerously-skip-permissions"])
                      (extraArgs opts)) (bypassPermissions opts)
       settings = optionArgs opts {directory=Nothing, outputSchema=schemaPath}
   normalizedRaw <- either (throwIO . ConfigurationError) pure (normalizeArgs bypass settings)
@@ -1366,43 +1380,49 @@ executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" 
   cwd <- case findFlag "--cd" normalized of
     Just path -> pure path
     Nothing -> maybe getCurrentDirectory makeAbsolute (directory opts)
-  let invocationOptions = case requestedSession of Nothing -> normalized; Just _ -> resumeOptions normalized
-      args = ["exec"] ++ invocationOptions ++
-        ["--dangerously-bypass-approvals-and-sandbox" | bypass &&
-          "--dangerously-bypass-approvals-and-sandbox" `notElem` normalized] ++
-        ["--color", "never", "--json", "--output-last-message", finalPath] ++
-        maybe [] (\sid -> ["resume", sid]) requestedSession ++ ["-"]
+  -- claude -p takes the schema itself, not a file, and has no --cd.
+  schemaText <- traverse readUtf8 (findFlag "--output-schema" normalized)
+  let passed = dropValued ["--cd", "--output-schema"] normalized
+      invocationOptions = case requestedSession of Nothing -> passed; Just _ -> resumeOptions passed
+      args = ["-p"] ++ invocationOptions ++
+        ["--dangerously-skip-permissions" | bypass &&
+          "--dangerously-skip-permissions" `notElem` normalized] ++
+        ["--output-format", "json"] ++
+        maybe [] (\s -> ["--json-schema", either (const s) encodeJSON (parseJSON s)]) schemaText ++
+        maybe [] (\sid -> ["--resume", sid]) requestedSession
       process = Process.setWorkingDir cwd . Process.setCreateGroup True .
         Process.setStdin (Process.byteStringInput (BL.fromStrict (TE.encodeUtf8 (T.pack prompt)))) .
         Process.setStdout Process.byteStringOutput . Process.setStderr Process.byteStringOutput $ Process.proc bin args
   (status, events, errors) <- Process.withProcessTerm process $ \child ->
     atomically ((,,) <$> Process.waitExitCodeSTM child <*> Process.getStdout child <*> Process.getStderr child)
       `onException` ignoreIO (interruptProcessGroupOf (Process.unsafeProcessHandle child))
-  (reportedSession, eventErrors) <- either (throwIO . InvalidResult) pure (processEvents events)
+  (reportedSession, eventErrors, reply) <- either (throwIO . InvalidResult) pure (processEvents events)
   let diagnostic = BL.toStrict errors <> TE.encodeUtf8 (T.pack eventErrors)
   case status of
     ExitFailure code -> throwIO (ExecutionError bin args code (decode diagnostic))
+    ExitSuccess | maybe False replyFailed reply -> throwIO (ExecutionError bin args 1 (decode diagnostic))
     ExitSuccess -> do
       case (requestedSession, reportedSession) of
         (Just expected, Just actual) | expected /= actual ->
           throwIO (InvalidResult "Codex resumed a different session than requested")
         _ -> pure ()
-      final <- readUtf8 finalPath
-      -- A successful CLI run must honor --output-last-message. Do not silently
-      -- pass a progress log or an empty failed run into the next DSL command.
+      -- With --json-schema the validated answer is structured_output.
+      let final = case (schemaText, reply >>= replyStructured) of
+            (Just _, Just json) -> encodeJSON json
+            _ -> maybe "" replyResult reply
+      -- Do not silently pass an empty failed run into the next DSL command.
       when (null final) $ throwIO (InvalidResult "Codex exited successfully but produced no final message")
-      -- Store the actual invocation, with the ephemeral output path labeled.
-      let recorded = replaceFinal args
-      pure (final, recorded, cwd, case reportedSession of Just sid -> Just sid; Nothing -> requestedSession)
+      pure (final, args, cwd, case reportedSession of Just sid -> Just sid; Nothing -> requestedSession)
   where
     -- Keep original model, permissions, schema and cwd, but do not recreate a
-    -- worktree, re-trust a project, or reattach initial images on each retry.
-    resumeOptions ("--image":_:rest) = resumeOptions rest
-    resumeOptions ("-i":_:rest) = resumeOptions rest
+    -- worktree on each retry.
     resumeOptions (arg:rest)
-      | arg `elem` ["--worktree", "--trust"] = resumeOptions rest
+      | arg == "--worktree" = resumeOptions rest
       | otherwise = arg : resumeOptions rest
     resumeOptions [] = []
+    dropValued flags (a:_:rest) | a `elem` flags = dropValued flags rest
+    dropValued flags (a:rest) = a : dropValued flags rest
+    dropValued _ [] = []
     absolutePaths (flag:path:rest) | flag `elem` ["--cd", "--output-schema", "--add-dir"] = do
       absolute <- makeAbsolute path
       remaining <- absolutePaths rest
@@ -1413,6 +1433,3 @@ executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" 
                            | otherwise = findFlag flag (b:rest)
     findFlag _ _ = Nothing
     decode = T.unpack . TE.decodeUtf8With (\_ _ -> Just '\xfffd')
-    replaceFinal ("--output-last-message":_:rest) = "--output-last-message":"<temporary>":replaceFinal rest
-    replaceFinal (a:rest) = a:replaceFinal rest
-    replaceFinal [] = []

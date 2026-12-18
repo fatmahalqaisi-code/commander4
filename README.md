@@ -1,6 +1,6 @@
 # Commander4
 
-A typed Haskell DSL over `codex exec`. Commands are data; `run` executes them. The core is one file, `Commander4.hs`; model settings and command templates live in `config.toml`.
+A typed Haskell DSL over `claude -p`. Commands are data; `run` executes them. The core is one file, `Commander4.hs`; model settings and command templates live in `config.toml`.
 
 ```haskell
 cfg <- loadConfig "config.toml"
@@ -15,7 +15,7 @@ runcmd brief "Explain the design tradeoffs."
 
 ## Setup
 
-Requires GHC, Cabal, and an authenticated Codex CLI. Tested with GHC 9.14.1 and Aeson 2.3.3.0. Install into a fresh local package environment:
+Requires GHC, Cabal, and an authenticated Claude Code CLI (`claude`). Tested with GHC 9.14.1 and Aeson 2.3.3.0. Install into a fresh local package environment:
 
 ```sh
 cabal install --lib aeson scientific jsonschema-0.3.0.1 toml-reader typed-process stm bytestring containers text time directory filepath process --allow-newer=jsonschema:base,jsonschema:aeson --package-env .
@@ -62,9 +62,9 @@ Use `runcmd command input`. Each result is `Output a`: `value` gets the typed pa
 | `act` | `ActionReport` | General tool use |
 | `make` | `ProgramReport` | Create and test a program |
 | `resume chat` | `Reply` | Continue a session |
-| `yolo command` | Same as command | Bypass approvals and sandbox |
+| `yolo command` | Same as command | Skip permission checks (`--dangerously-skip-permissions`) |
 
-`info cfg command` shows types, prompts, and code without a model call. `prompt`, `schema`, and `validate` are pure. Invalid counts and word limits fail before calling Codex.
+`info cfg command` shows types, prompts, and code without a model call. `prompt`, `schema`, and `validate` are pure. Invalid counts and word limits fail before calling Claude.
 
 ## Composition and sessions
 
@@ -76,7 +76,7 @@ runcmd shortChat "Compare storage options for it."
 ```
 
 - `<+>` combines instructions into one initial call, keeps the left output type, and validates every component. Add instructions with `instruction "Be direct."`.
-- `inSession chat command` keeps a command's type while sharing a conversation. `sessionId chat` reads its Codex ID.
+- `inSession chat command` keeps a command's type while sharing a conversation. `sessionId chat` reads its Claude session ID.
 - `joinText a b` joins inputs with a newline and retains origins; `++` is ordinary string concatenation. Commands accept strings or previous outputs.
 - `trim` retries up to three times in the same session; it never cuts text. Exhaustion returns `TrimLimitExceeded` with the final response and history.
 - Conflicting schemas/sessions fail before a call. Validation precedes file writes. Local `load` and `export` run separately.
@@ -116,13 +116,13 @@ brief <- runcmd (jeffAs @WebsiteBrief) input
 value brief :: WebsiteBrief
 ```
 
-No sample is needed. Nested records, `Maybe`, lists, integers, and `Scientific` work; every field is required, with `Nothing` encoded as `null`. Empty lists keep their element schema. `jeffAs` checks both the schema and `FromJSON`, retaining history and composition. Nested references and the library's larger-record product trees are normalized locally. Save `encodeJSON briefSchema` to pass the schema file to `codex exec --output-schema`.
+No sample is needed. Nested records, `Maybe`, lists, integers, and `Scientific` work; every field is required, with `Nothing` encoded as `null`. Empty lists keep their element schema. `jeffAs` checks both the schema and `FromJSON`, retaining history and composition. Nested references and the library's larger-record product trees are normalized locally. Save `encodeJSON briefSchema` to pass the schema to `claude -p --json-schema`.
 
-Use default Aeson record encoding. Custom encodings and sum types need matching `ToJSONSchema` instances; recursive generic types are unsupported. The root must resolve to an object. Finite derived schemas are limited to 64 traversal levels. `schemaFor` reports schema errors as `Left`; `jeffAs` rejects them before calling Codex.
+Use default Aeson record encoding. Custom encodings and sum types need matching `ToJSONSchema` instances; recursive generic types are unsupported. The root must resolve to an object. Finite derived schemas are limited to 64 traversal levels. `schemaFor` reports schema errors as `Left`; `jeffAs` rejects them before calling Claude.
 
 `schemaFromExample example` remains available for `ToJSON` samples, but cannot infer optionality, integer restrictions, empty arrays, or unseen alternatives. Manual `jeff schema` returns `Json`; `decodeOutput` can then decode it into your own type.
 
-`jeff` checks schemas before calling Codex and validates responses locally, including after trim retries. Bad schemas raise `ConfigurationError`; bad responses raise `InvalidResult` with a path such as `#/users/0/name`. There are no automatic schema-repair calls.
+`jeff` checks schemas before calling Claude and validates responses locally, including after trim retries. Bad schemas raise `ConfigurationError`; bad responses raise `InvalidResult` with a path such as `#/users/0/name`. There are no automatic schema-repair calls.
 
 ```haskell
 validate (jeff schemaText) (toResult rawJSON) -- local; no model call
@@ -137,7 +137,7 @@ Rejected: unknown keywords, regex, `format`, `content*`, `unevaluated*`, `$id`, 
 ## Configuration and saved work
 
 ```haskell
-let fast = configure defaults {model = Just "gpt-6.1-terra"} cfg
+let fast = configure defaults {model = Just "opus"} cfg
 run fast call "Hello"
 ```
 
@@ -148,7 +148,25 @@ cfg <- enableNotebookOutput
 let runcmd command input = run cfg command input
 ```
 
-`quiet cfg` suppresses printing; the notebook renders returned values. Codex logs stay hidden. Catch `CommanderError` with `try`/`catch`; failed session turns retain history. File updates check for concurrent changes before writing.
+`quiet cfg` suppresses printing; the notebook renders returned values. Claude logs stay hidden. Catch `CommanderError` with `try`/`catch`; failed session turns retain history. File updates check for concurrent changes before writing.
+
+### claude -p settings
+
+Each call runs `claude -p --output-format json` with the prompt on stdin. Config settings map to Claude flags:
+
+| Setting | claude -p |
+|---|---|
+| `model` | `--model` (`sonnet`, `opus`, `haiku`, or a full model ID) |
+| `reasoning_effort` | `--effort` |
+| `sandbox = "read-only"` | `--permission-mode default` (tools that need approval are refused) |
+| `sandbox = "workspace-write"` | `--permission-mode acceptEdits --allowedTools Bash` |
+| `sandbox = "danger-full-access"` | `--permission-mode bypassPermissions`; any other value passes through as a permission mode |
+| `yolo = true` | `--dangerously-skip-permissions` |
+| `directory` | the process working directory (Claude has no `--cd`) |
+| `output_schema` / derived schemas | `--json-schema` with the schema text; the answer is read from `structured_output` |
+| sessions | `--resume <session_id>`; `--no-session-persistence` cannot be used with sessions |
+
+`args` are extra Claude argv elements; the default allows `WebSearch` and `WebFetch`. Commander4 manages `-p`, `--output-format`, `--json-schema`, and `--resume` itself. On Windows, npm installs `claude` as a `.cmd` shim, which cannot be started directly: set `executable` to the `claude.exe` inside the npm package (`...\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`).
 
 Use `saveOrigin path result` / `loadOrigin path` to persist history, `history result` to inspect it, and `decorate f result` to transform text while preserving origins. Saved history can contain prompts and responses.
 
@@ -160,4 +178,4 @@ Examples live in `examples/`, generated files in `results/` (local only; ignored
 python3 scripts/test.py
 ```
 
-276 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. Notebook checks use mock responses. No real model calls are needed for tests.
+276 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. Notebook checks use mock responses. No real model calls are needed for tests. The fake executables in `tests/` still emit `codex exec` output, so these tests need Claude-format fakes before they pass on this branch.

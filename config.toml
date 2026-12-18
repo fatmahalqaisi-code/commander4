@@ -1,17 +1,17 @@
 # Commander4: global defaults < command settings < explicit Config overrides.
 # Reload with loadConfig after editing templates.
 # Relative paths resolve from the caller's current working directory.
-# Additional codex exec arguments are argv elements, never shell fragments.
+# Additional claude -p arguments are argv elements, never shell fragments.
 [defaults]
-executable = "codex"
+executable = "claude"
 # Fast debug defaults.
-model = "gpt-6.1-terra"
+model = "haiku"
 reasoning_effort = "low"
-# Print the final answer only; Codex logs and progress are never displayed.
+# Print the final answer only; Claude logs and progress are never displayed.
 # false suppresses the answer too (equivalent to quiet cfg).
 stream = true
 # Web lookup is available to every model call; use it when the task needs it.
-args = ["--skip-git-repo-check", "-c", 'web_search="live"']
+args = ["--allowedTools", "WebSearch", "WebFetch"]
 # Optional fields (also accepted in any commands.* section):
 # model = "YOUR_MODEL"
 # reasoning_effort = "medium"
@@ -21,7 +21,7 @@ args = ["--skip-git-repo-check", "-c", 'web_search="live"']
 # yolo = false
 
 [commands.call]
-# Direct codex exec: no predefined template is applied.
+# Direct claude -p: no predefined template is applied.
 
 [commands.combine]
 prompt = '''
@@ -62,6 +62,8 @@ SUBJECT:
 '''
 
 [commands.trim]
+# Word limits need more than low effort on Claude models.
+reasoning_effort = "medium"
 retry_prompt = '''
 Retry {{attempt}}: {{actual_words}} words is too long. Shorten your last answer to at most {{words}} whitespace-separated words.
 Keep essentials, qualifications, and format. Complete sentences, valid Markdown, whole table rows, balanced code fences. Rewrite; don't cut off text. No tools or new facts. Return only the shorter answer.
@@ -87,6 +89,8 @@ Importance: minor / meaningful / major / essential.
 '''
 
 [commands.cherrypicker]
+# Exact word coordinates need more than low effort on Claude models.
+reasoning_effort = "medium"
 prompt = '''
 Pick exact excerpts from CONTEXT matching FILTER. No rewriting or external sources.
 Return only JSON {"excerpts":[{"start":{"row":1,"word":1},"end":{"row":1,"word":2},"text":"exact excerpt"}]}.
@@ -145,7 +149,7 @@ Return only JSON: status (done|partial|blocked), summary, artifacts (array of {p
 
 [commands.jsonify]
 prompt = '''
-Turn this into JSON. Infer a simple structure. Keep the information; invent nothing. JSON only.
+Turn this into JSON. Infer a simple structure. Keep the information; invent nothing. JSON only, with no Markdown code fences.
 
 {{input}}
 '''
