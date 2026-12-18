@@ -78,35 +78,68 @@
     }
   };
 
-  // The Lean kernel also supplies plain text. Only switch renderers for a
-  // complete JSON collection, leaving headings, tables and mixed output alone.
+  // Recognize the JSON-compatible subset of derived Lean Repr output.
+  // Consume whole string literals so braces and ":=" inside them stay intact.
+  // Never evaluate printed code. JSON.parse checks the resulting structure.
+  function leanRecord(raw) {
+    const token = /\s*("(?:[^"\\]|\\.)*"|([\p{L}_][\p{L}\p{M}\p{N}_'?!]*)\s*:=|some\b|none\b|true\b|false\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}[\],])/uy;
+    const parts = [];
+    let depth = 0;
+    let fields = 0;
+    do {
+      const match = token.exec(raw);
+      if (!match) return;
+      const [, text, field] = match;
+      if (field) {
+        fields++;
+        parts.push(JSON.stringify(field) + ':');
+      } else if (text === 'none') {
+        parts.push('null');
+      } else if (text !== 'some') {
+        if (text === '{') depth++;
+        if (text === '}') depth--;
+        parts.push(text);
+      }
+    } while (depth > 0);
+    const rest = raw.slice(token.lastIndex);
+    if (!fields || (rest.trim() && !/^[ \t]*\r?\n/.test(rest))) return;
+    return {
+      json: parts.join(' '),
+      record: raw.slice(0, token.lastIndex),
+      extra: rest.replace(/^[ \t]*\r?\n/, '').trimEnd()
+    };
+  }
+
+  // Leave headings, tables and unrelated Markdown output alone.
   function jsonView(model) {
     const raw = model.data['text/plain'];
     if (typeof raw !== 'string' || raw !== model.data['text/markdown'] ||
         !/^\s*[{\[]/.test(raw)) return;
+    const lean = /^\s*\{\s*[\p{L}_]/u.test(raw) ? leanRecord(raw) : undefined;
     let exact = true;
     try {
-      const data = JSON.parse(raw, (key, value, context) => {
+      const data = JSON.parse(lean?.json ?? raw, (key, value, context) => {
         if (typeof value === 'number' && (!Number.isFinite(value) ||
             (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
             context?.source !== String(value))) exact = false;
         return value;
       });
       const schema = data?.type === 'object' && data.properties;
-      return { raw, data, exact, root: schema ? 'JSON Schema' : 'JSON' };
+      const root = lean ? 'Lean record' : schema ? 'JSON Schema' : 'JSON';
+      return { raw, data, exact, root, lean };
     } catch {
       return;
     }
   }
 
-  function jsonSource(view) {
+  function sourceView(title, text) {
     const source = document.createElement('details');
     const label = document.createElement('summary');
-    label.textContent = 'Formatted JSON';
+    label.textContent = title;
     label.style.cssText = 'cursor:pointer;width:fit-content;color:var(--jp-content-link-color);margin-top:6px';
     const pre = document.createElement('pre');
     pre.style.cssText = 'padding:10px;background:var(--jp-layout-color1);max-height:24em;overflow:auto';
-    pre.textContent = view.exact ? JSON.stringify(view.data, null, 2) : view.raw;
+    pre.textContent = text;
     source.append(label, pre);
     return source;
   }
@@ -143,7 +176,9 @@
               widget.removeClass('jp-RenderedMarkdown');
               widget.removeClass('jp-RenderedHTMLCommon');
               widget.node.replaceChildren();
-              const source = jsonSource(view);
+              const source = view.exact
+                ? sourceView('Formatted JSON', JSON.stringify(view.data, null, 2))
+                : sourceView('Original output', view.raw);
               if (!view.exact || !registry.getFactory(json)) {
                 source.open = true;
                 widget.node.append(source);
@@ -156,7 +191,16 @@
               tree.node.style.height = 'auto';
               tree.node.style.fontFamily = 'var(--jp-code-font-family)';
               widget.node.append(source);
-              const metadata = { root: view.root, expanded: view.raw.length < 600 };
+              if (view.lean) {
+                widget.node.append(sourceView('Original Lean record', view.lean.record));
+                if (view.lean.extra) {
+                  const lines = document.createElement('pre');
+                  lines.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;border-top:1px solid var(--jp-border-color2);margin-top:8px;padding-top:8px';
+                  lines.textContent = view.lean.extra;
+                  widget.node.append(lines);
+                }
+              }
+              const metadata = { root: view.root, expanded: (view.lean?.record ?? view.raw).length < 600 };
               await tree.renderModel({ data: { [json]: view.data }, metadata: { [json]: metadata } });
             };
             return widget;

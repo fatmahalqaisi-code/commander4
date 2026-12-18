@@ -146,6 +146,8 @@ The kernel wraps action cells in `#eval do`. Names introduced with `let` are loc
 
 In JupyterLab, a cell that prints a JSON object or array gets a searchable tree. Expand a field with its arrow or use **Find** to locate nested keys and values. Open **Formatted JSON** below the tree to select and copy the indented source. When the browser would round a number, the viewer shows the original text instead. The stored output stays unchanged.
 
+The same viewer recognizes printed Lean records made of nested records, lists, strings, numbers, booleans and optional values. The tree displays the value of `some x` and represents `none` as `null`. Open **Original Lean record** to see the exact `repr` text. Later lines printed by the cell appear separately underneath. For types with custom representations, print `(Lean.toJson value).pretty` to use their JSON encoding.
+
 ### Website research
 
 Codex uses live web search. To let Codex also open rendered pages, install Chrome and Node.js 20 or newer and run this once from the checkout.
