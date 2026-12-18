@@ -142,6 +142,10 @@ assessment.review (judge criteria)
 
 The kernel wraps action cells in `#eval do`. Names introduced with `let` are local to the cell. Use `.save` and `.get` to share results. Standard Lean commands such as `def`, `structure`, `#check` and `#eval` still work. After upgrading, restart the kernel and run setup again.
 
+### Reading JSON
+
+In JupyterLab, a cell that prints a JSON object or array gets a searchable tree. Expand a field with its arrow or use **Find** to locate nested keys and values. Open **Formatted JSON** below the tree to select and copy the indented source. When the browser would round a number, the viewer shows the original text instead. The stored output stays unchanged.
+
 ### Website research
 
 Codex uses live web search. To let Codex also open rendered pages, install Chrome and Node.js 20 or newer and run this once from the checkout.

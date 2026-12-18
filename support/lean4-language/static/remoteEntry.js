@@ -78,21 +78,114 @@
     }
   };
 
-  // Resolve only JupyterLab's shared language registry. No external assets.
+  // The Lean kernel also supplies plain text. Only switch renderers for a
+  // complete JSON collection, leaving headings, tables and mixed output alone.
+  function jsonView(model) {
+    const raw = model.data['text/plain'];
+    if (typeof raw !== 'string' || raw !== model.data['text/markdown'] ||
+        !/^\s*[{\[]/.test(raw)) return;
+    let exact = true;
+    try {
+      const data = JSON.parse(raw, (key, value, context) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) ||
+            (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
+            context?.source !== String(value))) exact = false;
+        return value;
+      });
+      const schema = data?.type === 'object' && data.properties;
+      return { raw, data, exact, root: schema ? 'JSON Schema' : 'JSON' };
+    } catch {
+      return;
+    }
+  }
+
+  function jsonSource(view) {
+    const source = document.createElement('details');
+    const label = document.createElement('summary');
+    label.textContent = 'Formatted JSON';
+    label.style.cssText = 'cursor:pointer;width:fit-content;color:var(--jp-content-link-color);margin-top:6px';
+    const pre = document.createElement('pre');
+    pre.style.cssText = 'padding:10px;background:var(--jp-layout-color1);max-height:24em;overflow:auto';
+    pre.textContent = view.exact ? JSON.stringify(view.data, null, 2) : view.raw;
+    source.append(label, pre);
+    return source;
+  }
+
+  // Each notebook owns a render registry. Adapt the view, never the saved
+  // output or kernel state. JupyterLab's JSON renderer handles search and folds.
+  function installJsonView(app, PanelLayout) {
+    const installed = new WeakSet();
+    app.docRegistry.addWidgetExtension('Notebook', {
+      createNew(panel, context) {
+        const registry = panel.content.rendermime;
+        const markdown = 'text/markdown';
+        const json = 'application/json';
+        const factory = registry.getFactory(markdown);
+        if (installed.has(registry) || !factory) return;
+        installed.add(registry);
+        registry.addFactory({
+          ...factory,
+          mimeTypes: [markdown],
+          createRenderer(options) {
+            const widget = factory.createRenderer(options);
+            if (context.model.defaultKernelName !== 'commander4-lean') return widget;
+            const original = widget.renderModel.bind(widget);
+            let tree;
+            widget.renderModel = async (model, ...args) => {
+              tree?.dispose();
+              tree = null;
+              const view = jsonView(model);
+              if (!view) {
+                widget.addClass('jp-RenderedMarkdown');
+                widget.addClass('jp-RenderedHTMLCommon');
+                return original(model, ...args);
+              }
+              widget.removeClass('jp-RenderedMarkdown');
+              widget.removeClass('jp-RenderedHTMLCommon');
+              widget.node.replaceChildren();
+              const source = jsonSource(view);
+              if (!view.exact || !registry.getFactory(json)) {
+                source.open = true;
+                widget.node.append(source);
+                return;
+              }
+              if (!widget.layout) widget.layout = new PanelLayout();
+              tree = registry.createRenderer(json);
+              widget.layout.addWidget(tree);
+              // The standalone JSON renderer normally claims its parent's full height.
+              tree.node.style.height = 'auto';
+              tree.node.style.fontFamily = 'var(--jp-code-font-family)';
+              widget.node.append(source);
+              const metadata = { root: view.root, expanded: view.raw.length < 600 };
+              await tree.renderModel({ data: { [json]: view.data }, metadata: { [json]: metadata } });
+            };
+            return widget;
+          }
+        }, registry.getRank(markdown));
+      }
+    });
+  }
+
+  // Resolve JupyterLab's own shared modules. No external assets.
   let shared;
+  async function hostModule(id) {
+    const versions = Object.values(shared[id]);
+    const entry = versions.find(v => v.loaded) || versions[0];
+    return (await entry.get())();
+  }
   const containers = window._JUPYTERLAB ||= {};
   containers[name] = {
     init(scope) { shared = scope; },
     async get(module) {
       if (module !== './extension') throw new Error('Unknown Lean extension module');
-      const versions = shared['@jupyterlab/codemirror'];
-      const entry = Object.values(versions).find(v => v.loaded) || Object.values(versions)[0];
-      const { IEditorLanguageRegistry, EditorLanguageRegistry } = (await entry.get())();
+      const { IEditorLanguageRegistry, EditorLanguageRegistry } = await hostModule('@jupyterlab/codemirror');
+      const { PanelLayout } = await hostModule('@lumino/widgets');
       return () => ({
         id: name + ':syntax',
         autoStart: true,
         requires: [IEditorLanguageRegistry],
         activate(app, registry) {
+          installJsonView(app, PanelLayout);
           if (registry.findByMIME('text/x-lean4', true)) return;
           registry.addLanguage({
             name: 'lean4', displayName: 'Lean 4', alias: ['lean'],
